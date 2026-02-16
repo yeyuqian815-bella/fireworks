@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D粒子烟花 - 新年快乐</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        
+        body {
+            background: linear-gradient(to bottom, #0a0a1a 0%, #1a0a2e 100%);
+            cursor: crosshair;
+        }
+        
+        canvas {
+            display: block;
+        }
+        
+        .info {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-family: Arial, sans-serif;
+            font-size: 18px;
+            text-align: center;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+            pointer-events: none;
+            z-index: 100;
+        }
+        
+        .controls {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px 30px;
+            border-radius: 10px;
+            pointer-events: none;
+        }
+        
+        .gesture-hint {
+            position: absolute;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.7);
+            font-family: Arial, sans-serif;
+            font-size: 12px;
+            text-align: center;
+            pointer-events: none;
+            z-index: 100;
+        }
+        
+        #videoContainer {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 200px;
+            height: 150px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 10px;
+            overflow: hidden;
+            z-index: 200;
+            display: none;
+        }
+        
+        #webcam {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+        }
+        
+        #canvasOverlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+        }
+        
+        #cameraBtn {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            padding: 12px 20px;
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            color: white;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 25px;
+            font-size: 14px;
+            cursor: pointer;
+            z-index: 200;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+        }
+        
+        #cameraBtn:hover {
+            background: rgba(255, 255, 255, 0.25);
+            transform: scale(1.05);
+            box-shadow: 0 8px 40px rgba(0, 0, 0, 0.15), inset 0 1px 1px rgba(255, 255, 255, 0.3);
+        }
+        
+        #cameraBtn.active {
+            background: rgba(255, 100, 100, 0.2);
+            border-color: rgba(255, 150, 150, 0.4);
+            box-shadow: 0 4px 30px rgba(255, 100, 100, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+        }
+        
+        .gesture-status {
+            position: absolute;
+            top: 180px;
+            right: 20px;
+            color: #fff;
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 15px;
+            border-radius: 10px;
+            z-index: 200;
+            display: none;
+        }
+        
+        .gesture-status .gesture-icon {
+            font-size: 24px;
+            margin-bottom: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="info">🎆 点击屏幕发射烟花 🎆</div>
+    <div class="controls">
+        空格键：自动烟花秀 | R键：重置 | C键：开启摄像头手势 | 滑动屏幕：连续烟花
+    </div>
+    <div class="gesture-hint">支持滑动手势 · 多点触控 · 摄像头手势识别</div>
+    
+    <button id="cameraBtn">📷 开启摄像头手势</button>
+    
+    <div id="videoContainer">
+        <video id="webcam" autoplay playsinline></video>
+        <canvas id="canvasOverlay"></canvas>
+    </div>
+    
+    <div class="gesture-status" id="gestureStatus">
+        <div class="gesture-icon">✋</div>
+        <div class="gesture-text">检测中...</div>
+    </div>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script>
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+        
+        camera.position.z = 50;
+        camera.position.y = 10;
+        
+        const fireworks = [];
+        const particles = [];
+        let autoMode = false;
+        let autoTimer = 0;
+        
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchStartTime = 0;
+        let lastTouchX = 0;
+        let lastTouchY = 0;
+        
+        let cameraEnabled = false;
+        let lastHandPosition = null;
+        let lastHandTime = 0;
+        let handVelocity = { x: 0, y: 0 };
+        let gestureCooldown = 0;
+        let prevHandY = 0;
+        let prevHandX = 0;
+        
+        const colors = [
+            0xff0000, 0xff1493, 0xff4500, 0xdc143c, 0xff6347,
+            0xff6600, 0xff8c00, 0xffa500, 0xffd700, 0xffff00,
+            0x00ff00, 0x7fff00, 0x32cd32, 0x00fa9a, 0x00ffff,
+            0x0000ff, 0x1e90ff, 0x00bfff, 0x4169e1, 0x8a2be2,
+            0xff00ff, 0xda70d6, 0xba55d3, 0xff69b4, 0xffffff
+        ];
+        
+        const multiColors = [
+            [0xff0000, 0xffd700, 0xff4500, 0xffff00],
+            [0x0000ff, 0x00ffff, 0xffffff, 0x1e90ff],
+            [0xff00ff, 0xff1493, 0xffd700, 0xff69b4],
+            [0x00ff00, 0xffff00, 0xffffff, 0x7fff00],
+            [0xff4500, 0xffa500, 0xffff00, 0xff6600],
+            [0xff0000, 0xff00ff, 0x0000ff, 0x00ffff],
+            [0xffd700, 0xffa500, 0xff4500, 0xff1493],
+            [0x00ffff, 0x00ff00, 0xffff00, 0xffffff],
+            [0xff1493, 0xff69b4, 0xda70d6, 0xba55d3],
+            [0xff6347, 0xff4500, 0xffd700, 0xffff00]
+        ];
+        
+        const glowColors = [
+            { core: 0xffffff, mid: 0xffff88, outer: 0xff8800 },
+            { core: 0xffffff, mid: 0x88ffff, outer: 0x0088ff },
+            { core: 0xffffff, mid: 0xff88ff, outer: 0xff0088 },
+            { core: 0xffffff, mid: 0x88ff88, outer: 0x00ff88 },
+            { core: 0xffffff, mid: 0xffff00, outer: 0xff8800 }
+        ];
+        
+        class Firework {
+            constructor(x, y, isMultiColor = false, isGlowing = true) {
+                this.x = x;
+                this.y = y;
+                this.z = Math.random() * 20 - 40;
+                this.vy = 1.0 + Math.random() * 0.5;
+                this.exploded = false;
+                this.isMultiColor = isMultiColor || Math.random() < 0.4;
+                this.isGlowing = isGlowing;
+                
+                if (this.isMultiColor) {
+                    this.colorPalette = multiColors[Math.floor(Math.random() * multiColors.length)];
+                    this.color = this.colorPalette[0];
+                } else {
+                    this.color = colors[Math.floor(Math.random() * colors.length)];
+                }
+                
+                if (this.isGlowing) {
+                    this.glowPalette = glowColors[Math.floor(Math.random() * glowColors.length)];
+                }
+                
+                const coreGeometry = new THREE.SphereGeometry(0.4, 8, 8);
+                const coreMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+                this.mesh = new THREE.Mesh(coreGeometry, coreMaterial);
+                this.mesh.position.set(x, -20, this.z);
+                scene.add(this.mesh);
+                
+                const glowGeometry = new THREE.SphereGeometry(0.8, 8, 8);
+                const glowMaterial = new THREE.MeshBasicMaterial({
+                    color: this.color,
+                    transparent: true,
+                    opacity: 0.6
+                });
+                this.glowMesh = new THREE.Mesh(glowGeometry, glowMaterial);
+                this.glowMesh.position.copy(this.mesh.position);
+                scene.add(this.glowMesh);
+                
+                this.trailParticles = [];
+                this.trailHistory = [];
+            }
+            
+            update() {
+                if (!this.exploded) {
+                    this.mesh.position.y += this.vy;
+                    this.glowMesh.position.copy(this.mesh.position);
+                    this.vy -= 0.02;
+                    
+                    this.trailHistory.push({
+                        x: this.mesh.position.x,
+                        y: this.mesh.position.y,
+                        z: this.mesh.position.z
+                    });
+                    
+                    if (this.trailHistory.length > 15) {
+                        this.trailHistory.shift();
+                    }
+                    
+                    this.createTrailParticle();
+                    
+                    const flicker = 1 + Math.sin(Date.now() * 0.05) * 0.15;
+                    this.glowMesh.scale.set(flicker, flicker, flicker);
+                    
+                    if (this.vy <= 0) {
+                        this.explode();
+                        this.exploded = true;
+                    }
+                }
+                
+                for (let i = this.trailParticles.length - 1; i >= 0; i--) {
+                    const trail = this.trailParticles[i];
+                    trail.life -= 0.03;
+                    trail.mesh.material.opacity = Math.max(0, trail.life * 0.8);
+                    trail.mesh.scale.multiplyScalar(0.97);
+                    if (trail.life <= 0) {
+                        scene.remove(trail.mesh);
+                        trail.mesh.geometry.dispose();
+                        trail.mesh.material.dispose();
+                        this.trailParticles.splice(i, 1);
+                    }
+                }
+            }
+            
+            createTrailParticle() {
+                const trailIndex = this.trailHistory.length - 1;
+                if (trailIndex < 0) return;
+                
+                const pos = this.trailHistory[trailIndex];
+                const size = 0.25 + Math.random() * 0.15;
+                
+                const geometry = new THREE.SphereGeometry(size, 6, 6);
+                const material = new THREE.MeshBasicMaterial({
+                    color: this.color,
+                    transparent: true,
+                    opacity: 0.9
+                });
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.position.set(
+                    pos.x + (Math.random() - 0.5) * 0.2,
+                    pos.y,
+                    pos.z + (Math.random() - 0.5) * 0.2
+                );
+                scene.add(mesh);
+                this.trailParticles.push({ mesh, life: 1 });
+                
+                const glowGeometry = new THREE.SphereGeometry(size * 1.8, 4, 4);
+                const glowMaterial = new THREE.MeshBasicMaterial({
+                    color: this.lightenColor(this.color, 0.5),
+                    transparent: true,
+                    opacity: 0.3
+                });
+                const glowMesh = new THREE.Mesh(glowGeometry, glowMaterial);
+                glowMesh.position.copy(mesh.position);
+                scene.add(glowMesh);
+                this.trailParticles.push({ mesh: glowMesh, life: 0.6 });
+            }
+            
+            explode() {
+                for (let i = this.trailParticles.length - 1; i >= 0; i--) {
+                    const trail = this.trailParticles[i];
+                    scene.remove(trail.mesh);
+                    trail.mesh.geometry.dispose();
+                    trail.mesh.material.dispose();
+                }
+                this.trailParticles = [];
+                
+                const particleCount = 80 + Math.floor(Math.random() * 50);
+                
+                for (let i = 0; i < particleCount; i++) {
+                    let particleColor;
+                    let glowColor = null;
+                    
+                    if (this.isMultiColor) {
+                        particleColor = this.colorPalette[Math.floor(Math.random() * this.colorPalette.length)];
+                    } else {
+                        const colorVariation = Math.random();
+                        if (colorVariation < 0.3) {
+                            particleColor = this.color;
+                        } else if (colorVariation < 0.6) {
+                            particleColor = this.lightenColor(this.color, 0.3);
+                        } else {
+                            particleColor = this.lightenColor(this.color, 0.6);
+                        }
+                    }
+                    
+                    if (this.isGlowing && Math.random() < 0.3) {
+                        glowColor = this.glowPalette;
+                    }
+                    
+                    particles.push(new Particle(
+                        this.mesh.position.x,
+                        this.mesh.position.y,
+                        this.mesh.position.z,
+                        particleColor,
+                        glowColor
+                    ));
+                }
+                
+                for (let i = 0; i < 12; i++) {
+                    const sparkColor = 0xffffff;
+                    particles.push(new Particle(
+                        this.mesh.position.x,
+                        this.mesh.position.y,
+                        this.mesh.position.z,
+                        sparkColor,
+                        null,
+                        true
+                    ));
+                }
+                
+                scene.remove(this.mesh);
+                this.mesh.geometry.dispose();
+                this.mesh.material.dispose();
+                scene.remove(this.glowMesh);
+                this.glowMesh.geometry.dispose();
+                this.glowMesh.material.dispose();
+            }
+            
+            lightenColor(color, amount) {
+                const r = ((color >> 16) & 255);
+                const g = ((color >> 8) & 255);
+                const b = (color & 255);
+                
+                const newR = Math.min(255, Math.floor(r + (255 - r) * amount));
+                const newG = Math.min(255, Math.floor(g + (255 - g) * amount));
+                const newB = Math.min(255, Math.floor(b + (255 - b) * amount));
+                
+                return (newR << 16) | (newG << 8) | newB;
+            }
+        }
+        
+        class Particle {
+            constructor(x, y, z, color, glowPalette = null, isSpark = false) {
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.random() * Math.PI;
+                const speed = isSpark ? (1.0 + Math.random() * 1.5) : (0.4 + Math.random() * 0.9);
+                
+                this.vx = Math.sin(phi) * Math.cos(theta) * speed;
+                this.vy = Math.sin(phi) * Math.sin(theta) * speed;
+                this.vz = Math.cos(phi) * speed;
+                this.gravity = isSpark ? 0.02 : 0.012;
+                
+                this.life = 1.0;
+                this.decay = isSpark ? 0.03 : (0.008 + Math.random() * 0.006);
+                this.isSpark = isSpark;
+                
+                this.glowPalette = glowPalette;
+                this.colorPhase = Math.random();
+                
+                const size = isSpark ? (0.08 + Math.random() * 0.05) : (0.2 + Math.random() * 0.15);
+                
+                const geometry = new THREE.SphereGeometry(size, 6, 6);
+                const material = new THREE.MeshBasicMaterial({ 
+                    color: color,
+                    transparent: true,
+                    opacity: 1
+                });
+                this.mesh = new THREE.Mesh(geometry, material);
+                this.mesh.position.set(x, y, z);
+                this.originalColor = color;
+                
+                if (glowPalette && !isSpark) {
+                    this.createGlowEffect(x, y, z, size);
+                }
+                
+                scene.add(this.mesh);
+            }
+            
+            createGlowEffect(x, y, z, size) {
+                const glowGeometry = new THREE.SphereGeometry(size * 2, 6, 6);
+                const glowMaterial = new THREE.MeshBasicMaterial({
+                    color: this.glowPalette.outer,
+                    transparent: true,
+                    opacity: 0.3
+                });
+                this.glowMesh = new THREE.Mesh(glowGeometry, glowMaterial);
+                this.glowMesh.position.set(x, y, z);
+                scene.add(this.glowMesh);
+                
+                const outerGlowGeometry = new THREE.SphereGeometry(size * 3.5, 4, 4);
+                const outerGlowMaterial = new THREE.MeshBasicMaterial({
+                    color: this.glowPalette.outer,
+                    transparent: true,
+                    opacity: 0.15
+                });
+                this.outerGlowMesh = new THREE.Mesh(outerGlowGeometry, outerGlowMaterial);
+                this.outerGlowMesh.position.set(x, y, z);
+                scene.add(this.outerGlowMesh);
+            }
+            
+            update() {
+                this.mesh.position.x += this.vx;
+                this.mesh.position.y += this.vy;
+                this.mesh.position.z += this.vz;
+                
+                this.vy -= this.gravity;
+                this.vx *= 0.985;
+                this.vz *= 0.985;
+                
+                this.life -= this.decay;
+                
+                if (this.life <= 0) {
+                    return false;
+                }
+                
+                this.mesh.material.opacity = Math.max(0, this.life);
+                
+                if (this.glowMesh) {
+                    this.glowMesh.position.copy(this.mesh.position);
+                    this.glowMesh.material.opacity = Math.max(0, this.life * 0.3);
+                    
+                    this.colorPhase += 0.02;
+                    const phase = Math.sin(this.colorPhase) * 0.5 + 0.5;
+                    const midColor = this.glowPalette.mid;
+                    const outerColor = this.glowPalette.outer;
+                    const r = (((midColor >> 16) & 255) * phase + ((outerColor >> 16) & 255) * (1 - phase));
+                    const g = (((midColor >> 8) & 255) * phase + ((outerColor >> 8) & 255) * (1 - phase));
+                    const b = ((midColor & 255) * phase + (outerColor & 255) * (1 - phase));
+                    this.glowMesh.material.color.setRGB(r/255, g/255, b/255);
+                }
+                
+                if (this.outerGlowMesh) {
+                    this.outerGlowMesh.position.copy(this.mesh.position);
+                    this.outerGlowMesh.material.opacity = Math.max(0, this.life * 0.15);
+                }
+                
+                if (this.life > 0.3 && !this.isSpark) {
+                    const flicker = 1 + Math.sin(Date.now() * 0.02 + this.colorPhase * 10) * 0.2;
+                    this.mesh.scale.set(flicker, flicker, flicker);
+                    
+                    if (this.glowMesh) {
+                        this.glowMesh.scale.set(flicker * 1.1, flicker * 1.1, flicker * 1.1);
+                    }
+                }
+                
+                return true;
+            }
+            
+            remove() {
+                scene.remove(this.mesh);
+                this.mesh.geometry.dispose();
+                this.mesh.material.dispose();
+                if (this.glowMesh) {
+                    scene.remove(this.glowMesh);
+                    this.glowMesh.geometry.dispose();
+                    this.glowMesh.material.dispose();
+                }
+                if (this.outerGlowMesh) {
+                    scene.remove(this.outerGlowMesh);
+                    this.outerGlowMesh.geometry.dispose();
+                    this.outerGlowMesh.material.dispose();
+                }
+            }
+        }
+        
+        function onMouseClick(event) {
+            const x = (event.clientX / window.innerWidth) * 60 - 30;
+            const y = 0;
+            fireworks.push(new Firework(x, y, false, true));
+        }
+        
+        function onTouchStart(event) {
+            event.preventDefault();
+            touchStartTime = Date.now();
+            const touch = event.touches[0];
+            touchStartX = touch.clientX;
+            touchStartY = touch.clientY;
+            lastTouchX = touchStartX;
+            lastTouchY = touchStartY;
+        }
+        
+        function onTouchMove(event) {
+            event.preventDefault();
+            const touch = event.touches[0];
+            const currentX = touch.clientX;
+            const currentY = touch.clientY;
+            
+            const deltaX = Math.abs(currentX - lastTouchX);
+            const deltaY = Math.abs(currentY - lastTouchY);
+            
+            if (deltaX > 40 || deltaY > 40) {
+                const x = (currentX / window.innerWidth) * 60 - 30;
+                fireworks.push(new Firework(x, 0, true, true));
+                lastTouchX = currentX;
+                lastTouchY = currentY;
+            }
+        }
+        
+        function onTouchEnd(event) {
+            event.preventDefault();
+            const touchDuration = Date.now() - touchStartTime;
+            const touch = event.changedTouches[0];
+            const deltaX = Math.abs(touch.clientX - touchStartX);
+            const deltaY = Math.abs(touch.clientY - touchStartY);
+            
+            if (touchDuration < 300 && deltaX < 10 && deltaY < 10) {
+                const x = (touch.clientX / window.innerWidth) * 60 - 30;
+                fireworks.push(new Firework(x, 0, false, true));
+            } else if (deltaX > 50 || deltaY > 50) {
+                for (let i = 0; i < 2; i++) {
+                    setTimeout(() => {
+                        const x = (Math.random() - 0.5) * 40;
+                        fireworks.push(new Firework(x, 0, true, true));
+                    }, i * 200);
+                }
+            }
+        }
+        
+        function onMultiTouch(event) {
+            if (event.touches.length >= 2) {
+                event.preventDefault();
+                for (let i = 0; i < Math.min(event.touches.length, 2); i++) {
+                    const touch = event.touches[i];
+                    const x = (touch.clientX / window.innerWidth) * 60 - 30;
+                    setTimeout(() => {
+                        fireworks.push(new Firework(x, 0, true, true));
+                    }, i * 150);
+                }
+            }
+        }
+        
+        function onKeyDown(event) {
+            if (event.code === 'Space') {
+                autoMode = !autoMode;
+            } else if (event.key === 'r' || event.key === 'R') {
+                fireworks.length = 0;
+                particles.forEach(p => p.remove());
+                particles.length = 0;
+            } else if (event.key === 'c' || event.key === 'C') {
+                toggleCamera();
+            }
+        }
+        
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+        
+
+        
+        const videoElement = document.getElementById('webcam');
+        const canvasElement = document.getElementById('canvasOverlay');
+        const canvasCtx = canvasElement.getContext('2d');
+        const cameraBtn = document.getElementById('cameraBtn');
+        const videoContainer = document.getElementById('videoContainer');
+        const gestureStatus = document.getElementById('gestureStatus');
+        
+        let hands = null;
+        let cameraInstance = null;
+        
+        function toggleCamera() {
+            if (cameraEnabled) {
+                stopCamera();
+            } else {
+                startCamera();
+            }
+        }
+        
+        cameraBtn.addEventListener('click', toggleCamera);
+        
+        async function startCamera() {
+            try {
+                cameraBtn.textContent = '📷 加载中...';
+                cameraBtn.disabled = true;
+                
+                hands = new Hands({
+                    locateFile: (file) => {
+                        return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                    }
+                });
+                
+                hands.setOptions({
+                    maxNumHands: 2,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.7,
+                    minTrackingConfidence: 0.5
+                });
+                
+                hands.onResults(onHandResults);
+                
+                cameraInstance = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({ image: videoElement });
+                    },
+                    width: 640,
+                    height: 480
+                });
+                
+                await cameraInstance.start();
+                
+                cameraEnabled = true;
+                cameraBtn.textContent = '📷 关闭摄像头';
+                cameraBtn.disabled = false;
+                cameraBtn.classList.add('active');
+                videoContainer.style.display = 'block';
+                gestureStatus.style.display = 'block';
+                
+            } catch (error) {
+                console.error('摄像头启动失败:', error);
+                cameraBtn.textContent = '📷 开启摄像头手势';
+                cameraBtn.disabled = false;
+                alert('摄像头启动失败，请确保已授权摄像头访问权限');
+            }
+        }
+        
+        function stopCamera() {
+            if (cameraInstance) {
+                cameraInstance.stop();
+                cameraInstance = null;
+            }
+            
+            cameraEnabled = false;
+            cameraBtn.textContent = '📷 开启摄像头手势';
+            cameraBtn.classList.remove('active');
+            videoContainer.style.display = 'none';
+            gestureStatus.style.display = 'none';
+            
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        }
+        
+        function onHandResults(results) {
+            canvasElement.width = videoElement.videoWidth;
+            canvasElement.height = videoElement.videoHeight;
+            
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                for (const landmarks of results.multiHandLandmarks) {
+                    drawHandLandmarks(landmarks);
+                    processHandGesture(landmarks);
+                }
+                
+                const gestureText = gestureStatus.querySelector('.gesture-text');
+                gestureText.textContent = '✋ 手势识别中';
+            } else {
+                const gestureText = gestureStatus.querySelector('.gesture-text');
+                gestureText.textContent = '请将手放入画面';
+                lastHandPosition = null;
+            }
+        }
+        
+        function drawHandLandmarks(landmarks) {
+            canvasCtx.strokeStyle = '#00FF00';
+            canvasCtx.lineWidth = 2;
+            canvasCtx.fillStyle = '#00FF00';
+            
+            const connections = [
+                [0, 1], [1, 2], [2, 3], [3, 4],
+                [0, 5], [5, 6], [6, 7], [7, 8],
+                [0, 9], [9, 10], [10, 11], [11, 12],
+                [0, 13], [13, 14], [14, 15], [15, 16],
+                [0, 17], [17, 18], [18, 19], [19, 20],
+                [5, 9], [9, 13], [13, 17]
+            ];
+            
+            for (const [start, end] of connections) {
+                const startPoint = landmarks[start];
+                const endPoint = landmarks[end];
+                
+                canvasCtx.beginPath();
+                canvasCtx.moveTo(startPoint.x * canvasElement.width, startPoint.y * canvasElement.height);
+                canvasCtx.lineTo(endPoint.x * canvasElement.width, endPoint.y * canvasElement.height);
+                canvasCtx.stroke();
+            }
+            
+            for (const landmark of landmarks) {
+                canvasCtx.beginPath();
+                canvasCtx.arc(
+                    landmark.x * canvasElement.width,
+                    landmark.y * canvasElement.height,
+                    4, 0, 2 * Math.PI
+                );
+                canvasCtx.fill();
+            }
+        }
+        
+        function processHandGesture(landmarks) {
+            const now = Date.now();
+            
+            const palmCenter = landmarks[9];
+            
+            const currentHandX = palmCenter.x;
+            const currentHandY = palmCenter.y;
+            
+            if (lastHandPosition) {
+                const dx = currentHandX - lastHandPosition.x;
+                const dy = currentHandY - lastHandPosition.y;
+                const dt = now - lastHandTime;
+                
+                if (dt > 0) {
+                    handVelocity.x = dx / dt * 1000;
+                    handVelocity.y = dy / dt * 1000;
+                }
+            }
+            
+            lastHandPosition = { x: currentHandX, y: currentHandY };
+            lastHandTime = now;
+            
+            if (gestureCooldown > 0) {
+                gestureCooldown--;
+                return;
+            }
+            
+            const fingersUp = countFingersUp(landmarks);
+            const speed = Math.sqrt(handVelocity.x ** 2 + handVelocity.y ** 2);
+            const fireworkBaseX = (1 - palmCenter.x) * 60 - 30;
+            
+            if (fingersUp <= 1) {
+                const positions = [
+                    fireworkBaseX - 15,
+                    fireworkBaseX,
+                    fireworkBaseX + 15
+                ];
+                
+                for (let i = 0; i < 3; i++) {
+                    setTimeout(() => {
+                        fireworks.push(new Firework(positions[i], 0, true, true));
+                    }, i * 250);
+                }
+                gestureCooldown = 60;
+                
+                const gestureText = gestureStatus.querySelector('.gesture-text');
+                gestureText.textContent = '✊ 握拳！烟花齐放';
+                return;
+            }
+            
+            if (fingersUp >= 4) {
+                fireworks.push(new Firework(fireworkBaseX, 0, true, true));
+                gestureCooldown = 40;
+                
+                const gestureText = gestureStatus.querySelector('.gesture-text');
+                gestureText.textContent = '🖐️ 张开手掌！发射烟花';
+                return;
+            }
+            
+            if (speed > 1.8) {
+                if (handVelocity.y < -0.8) {
+                    fireworks.push(new Firework(fireworkBaseX, 0, true, true));
+                    gestureCooldown = 30;
+                    
+                    const gestureText = gestureStatus.querySelector('.gesture-text');
+                    gestureText.textContent = '🎆 向上挥动！发射烟花';
+                }
+                else if (Math.abs(handVelocity.x) > 1.2) {
+                    fireworks.push(new Firework(fireworkBaseX, 0, true, true));
+                    gestureCooldown = 35;
+                    
+                    const gestureText = gestureStatus.querySelector('.gesture-text');
+                    gestureText.textContent = '🎆 横向挥动！发射烟花';
+                }
+            }
+        }
+        
+        function countFingersUp(landmarks) {
+            let count = 0;
+            
+            const thumbTip = landmarks[4];
+            const thumbIP = landmarks[3];
+            const thumbMCP = landmarks[2];
+            const wrist = landmarks[0];
+            
+            const thumbExtended = thumbTip.y < thumbIP.y - 0.05;
+            if (thumbExtended) count++;
+            
+            const fingerTips = [8, 12, 16, 20];
+            const fingerPIPs = [6, 10, 14, 18];
+            const fingerMCPs = [5, 9, 13, 17];
+            
+            for (let i = 0; i < 4; i++) {
+                const tipY = landmarks[fingerTips[i]].y;
+                const pipY = landmarks[fingerPIPs[i]].y;
+                const mcpY = landmarks[fingerMCPs[i]].y;
+                
+                if (tipY < pipY - 0.02 && pipY < mcpY) {
+                    count++;
+                }
+            }
+            
+            return count;
+        }
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            if (autoMode) {
+                autoTimer++;
+                if (autoTimer > 60) {
+                    const x = (Math.random() - 0.5) * 50;
+                    const isMulti = Math.random() < 0.4;
+                    fireworks.push(new Firework(x, 0, isMulti, true));
+                    autoTimer = 0;
+                }
+            }
+            
+            for (let i = fireworks.length - 1; i >= 0; i--) {
+                fireworks[i].update();
+                if (fireworks[i].exploded) {
+                    fireworks.splice(i, 1);
+                }
+            }
+            
+            for (let i = particles.length - 1; i >= 0; i--) {
+                if (!particles[i].update()) {
+                    particles[i].remove();
+                    particles.splice(i, 1);
+                }
+            }
+            
+            camera.lookAt(0, 0, 0);
+            
+            renderer.render(scene, camera);
+        }
+        
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        document.addEventListener('click', onMouseClick);
+        document.addEventListener('touchstart', onTouchStart);
+        document.addEventListener('touchmove', onTouchMove);
+        document.addEventListener('touchend', onTouchEnd);
+        document.addEventListener('keydown', onKeyDown);
+        
+        animate();
+    </script>
+</body>
+</html>
