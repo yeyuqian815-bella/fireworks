@@ -430,8 +430,9 @@
                 
                 this.glowPalette = glowPalette;
                 this.colorPhase = Math.random();
+                this.color = color;
                 
-                const size = isSpark ? (0.08 + Math.random() * 0.05) : (0.2 + Math.random() * 0.15);
+                const size = isSpark ? (0.08 + Math.random() * 0.05) : (0.18 + Math.random() * 0.1);
                 
                 const geometry = new THREE.SphereGeometry(size, 6, 6);
                 const material = new THREE.MeshBasicMaterial({ 
@@ -441,35 +442,28 @@
                 });
                 this.mesh = new THREE.Mesh(geometry, material);
                 this.mesh.position.set(x, y, z);
-                this.originalColor = color;
+                this.size = size;
                 
                 if (glowPalette && !isSpark) {
                     this.createGlowEffect(x, y, z, size);
                 }
                 
                 scene.add(this.mesh);
+                
+                this.trailParticles = [];
+                this.positionHistory = [];
             }
             
             createGlowEffect(x, y, z, size) {
-                const glowGeometry = new THREE.SphereGeometry(size * 2, 6, 6);
+                const glowGeometry = new THREE.SphereGeometry(size * 1.8, 6, 6);
                 const glowMaterial = new THREE.MeshBasicMaterial({
                     color: this.glowPalette.outer,
                     transparent: true,
-                    opacity: 0.3
+                    opacity: 0.35
                 });
                 this.glowMesh = new THREE.Mesh(glowGeometry, glowMaterial);
                 this.glowMesh.position.set(x, y, z);
                 scene.add(this.glowMesh);
-                
-                const outerGlowGeometry = new THREE.SphereGeometry(size * 3.5, 4, 4);
-                const outerGlowMaterial = new THREE.MeshBasicMaterial({
-                    color: this.glowPalette.outer,
-                    transparent: true,
-                    opacity: 0.15
-                });
-                this.outerGlowMesh = new THREE.Mesh(outerGlowGeometry, outerGlowMaterial);
-                this.outerGlowMesh.position.set(x, y, z);
-                scene.add(this.outerGlowMesh);
             }
             
             update() {
@@ -491,33 +485,41 @@
                 
                 if (this.glowMesh) {
                     this.glowMesh.position.copy(this.mesh.position);
-                    this.glowMesh.material.opacity = Math.max(0, this.life * 0.3);
-                    
-                    this.colorPhase += 0.02;
-                    const phase = Math.sin(this.colorPhase) * 0.5 + 0.5;
-                    const midColor = this.glowPalette.mid;
-                    const outerColor = this.glowPalette.outer;
-                    const r = (((midColor >> 16) & 255) * phase + ((outerColor >> 16) & 255) * (1 - phase));
-                    const g = (((midColor >> 8) & 255) * phase + ((outerColor >> 8) & 255) * (1 - phase));
-                    const b = ((midColor & 255) * phase + (outerColor & 255) * (1 - phase));
-                    this.glowMesh.material.color.setRGB(r/255, g/255, b/255);
+                    this.glowMesh.material.opacity = Math.max(0, this.life * 0.35);
                 }
                 
-                if (this.outerGlowMesh) {
-                    this.outerGlowMesh.position.copy(this.mesh.position);
-                    this.outerGlowMesh.material.opacity = Math.max(0, this.life * 0.15);
+                if (!this.isSpark) {
+                    this.createTrailParticle();
                 }
                 
-                if (this.life > 0.3 && !this.isSpark) {
-                    const flicker = 1 + Math.sin(Date.now() * 0.02 + this.colorPhase * 10) * 0.2;
-                    this.mesh.scale.set(flicker, flicker, flicker);
-                    
-                    if (this.glowMesh) {
-                        this.glowMesh.scale.set(flicker * 1.1, flicker * 1.1, flicker * 1.1);
+                for (let i = this.trailParticles.length - 1; i >= 0; i--) {
+                    const trail = this.trailParticles[i];
+                    trail.life -= 0.06;
+                    trail.mesh.material.opacity = Math.max(0, trail.life * 0.6);
+                    trail.mesh.scale.multiplyScalar(0.94);
+                    if (trail.life <= 0) {
+                        scene.remove(trail.mesh);
+                        trail.mesh.geometry.dispose();
+                        trail.mesh.material.dispose();
+                        this.trailParticles.splice(i, 1);
                     }
                 }
                 
                 return true;
+            }
+            
+            createTrailParticle() {
+                const size = this.size * 0.5;
+                const geometry = new THREE.SphereGeometry(size, 4, 4);
+                const material = new THREE.MeshBasicMaterial({
+                    color: this.color,
+                    transparent: true,
+                    opacity: 0.6
+                });
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.position.copy(this.mesh.position);
+                scene.add(mesh);
+                this.trailParticles.push({ mesh, life: 1 });
             }
             
             remove() {
@@ -529,11 +531,13 @@
                     this.glowMesh.geometry.dispose();
                     this.glowMesh.material.dispose();
                 }
-                if (this.outerGlowMesh) {
-                    scene.remove(this.outerGlowMesh);
-                    this.outerGlowMesh.geometry.dispose();
-                    this.outerGlowMesh.material.dispose();
+                for (let i = this.trailParticles.length - 1; i >= 0; i--) {
+                    const trail = this.trailParticles[i];
+                    scene.remove(trail.mesh);
+                    trail.mesh.geometry.dispose();
+                    trail.mesh.material.dispose();
                 }
+                this.trailParticles = [];
             }
         }
         
